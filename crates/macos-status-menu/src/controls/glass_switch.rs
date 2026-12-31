@@ -19,6 +19,10 @@ impl GlassSwitch {
     pub fn is_on(&self) -> bool {
         self.control.is_on()
     }
+    /// Let the owning menu model confirm a requested value before painting it.
+    pub(crate) fn defer_value_updates(&self) {
+        self.control.ivars().optimistic.set(false);
+    }
 }
 impl std::ops::Deref for GlassSwitch {
     type Target = NSControl;
@@ -29,6 +33,7 @@ impl std::ops::Deref for GlassSwitch {
 struct SwitchIvars {
     on_change: Rc<dyn Fn(bool)>,
     on: Cell<bool>,
+    optimistic: Cell<bool>,
     thumb: Retained<NSGlassEffectView>,
 }
 define_class!(
@@ -82,6 +87,7 @@ impl GlassSwitchControl {
             let this = Self::alloc(mtm).set_ivars(SwitchIvars {
                 on_change: Rc::new(on_change),
                 on: Cell::new(on),
+                optimistic: Cell::new(true),
                 thumb,
             });
             let this: Retained<Self> = msg_send![super(this),initWithFrame:rect(0.,0.,54.,24.)];
@@ -124,8 +130,10 @@ impl GlassSwitchControl {
     fn toggle(&self) {
         if self.isEnabled() {
             let on = !self.ivars().on.get();
-            self.ivars().on.set(on);
-            self.paint();
+            if self.ivars().optimistic.get() {
+                self.ivars().on.set(on);
+                self.paint();
+            }
             let _owner = unsafe { Retained::retain(self as *const Self as *mut Self) }.unwrap();
             (self.ivars().on_change.clone())(on);
         }

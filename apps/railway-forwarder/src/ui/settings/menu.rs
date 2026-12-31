@@ -1,6 +1,6 @@
 use crate::ui::controls::button;
 use crate::{
-    domain::{MenuPort, MenuSection},
+    domain::{MenuLayout, MenuPort, MenuSection},
     ui::settings::{SettingsView, Tab, inputs::input_boundary, style},
 };
 use gpui_kit::{
@@ -11,6 +11,29 @@ use gpui_kit::{
     *,
 };
 use serde_json::json;
+
+#[derive(Clone, PartialEq)]
+pub(super) enum MenuSelection {
+    Section(String),
+    Port(String),
+}
+impl MenuSelection {
+    pub(super) fn name_keys<'a>(&self, menu: &'a MenuLayout) -> Option<&'a [String]> {
+        match self {
+            Self::Section(id) => menu
+                .sections
+                .iter()
+                .find(|section| section.id == *id)
+                .map(|section| section.name_keys.as_slice()),
+            Self::Port(id) => menu
+                .sections
+                .iter()
+                .flat_map(|section| &section.ports)
+                .find(|port| port.id == *id)
+                .map(|port| port.name_keys.as_slice()),
+        }
+    }
+}
 
 #[derive(Clone)]
 struct MenuDrag {
@@ -98,12 +121,11 @@ impl SettingsView {
             }
         }
 
-        let has_selection = self.menu_selection.iter().any(|key| {
-            self.snapshot
-                .display_names
-                .iter()
-                .any(|label| &label.key == key)
-        });
+        let selected_keys = self
+            .menu_selection
+            .as_ref()
+            .and_then(|selection| selection.name_keys(&menu))
+            .unwrap_or_default();
         let mut inspector = div()
             .v_flex()
             .gap_4()
@@ -115,7 +137,7 @@ impl SettingsView {
             .border_color(cx.theme().border)
             .bg(cx.theme().muted)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        if !has_selection {
+        if selected_keys.is_empty() {
             inspector = inspector.child(
                 div()
                     .text_sm()
@@ -124,7 +146,7 @@ impl SettingsView {
             );
         }
         let names = self.snapshot.display_names.clone();
-        for key in self.menu_selection.clone() {
+        for key in selected_keys.to_vec() {
             if let Some(label) = names.iter().find(|label| label.key == key) {
                 let input = self.name_field(label, window, cx);
                 let mut label_row = div().h_flex().gap_2().items_center().child(
@@ -160,6 +182,18 @@ impl SettingsView {
                     ),
                 );
             }
+        }
+        if let Some(MenuSelection::Port(id)) = self.menu_selection.clone() {
+            inspector = inspector.child(style::divider(cx)).child(
+                button("remove-menu-port")
+                    .ghost()
+                    .label("Remove from menu")
+                    .text_color(cx.theme().danger)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        window.blur(cx);
+                        this.send(json!({"action":"removePort", "id":id}), cx);
+                    })),
+            );
         }
         div()
             .v_flex()
@@ -259,7 +293,7 @@ impl SettingsView {
             section: String::new(),
             title: section.project_name.clone(),
         };
-        let keys = section.name_keys.clone();
+        let selection = MenuSelection::Section(section.id.clone());
         let target = section.id.clone();
         div()
             .id(SharedString::from(format!("section/{}", section.id)))
@@ -276,7 +310,7 @@ impl SettingsView {
                     .ghost()
                     .flex_1()
                     .bg(style::selection_fill(
-                        self.menu_selection == section.name_keys,
+                        self.menu_selection.as_ref() == Some(&selection),
                         window,
                         cx,
                     ))
@@ -300,7 +334,7 @@ impl SettingsView {
                             ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.menu_selection = keys.clone();
+                        this.menu_selection = Some(selection.clone());
                         cx.notify();
                     })),
             )
@@ -332,14 +366,10 @@ impl SettingsView {
             section: port.section_id.clone(),
             title: port.title.clone(),
         };
-        let keys = port.name_keys.clone();
+        let selection = MenuSelection::Port(port.id.clone());
         let target = port.id.clone();
         let section = port.section_id.clone();
         let hover_section = section.clone();
-        let title = match port.state.as_deref() {
-            Some("failed") => format!("{} (Failed)", port.title),
-            _ => port.title.clone(),
-        };
         let detail = port.error.clone().unwrap_or_else(|| {
             format!(
                 "127.0.0.1:{} → {}:{}",
@@ -362,22 +392,27 @@ impl SettingsView {
                     .flex_1()
                     .h(px(48.))
                     .bg(style::selection_fill(
-                        self.menu_selection == port.name_keys,
+                        self.menu_selection.as_ref() == Some(&selection),
                         window,
                         cx,
                     ))
                     .accessibility_label(format!("Edit display names for {}", port.title))
                     .tooltip(detail)
                     .child(
-                        div().v_flex().w_full().gap_1().child(title).child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(port.context.clone()),
-                        ),
+                        div()
+                            .v_flex()
+                            .w_full()
+                            .gap_1()
+                            .child(port.title.clone())
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(port.context.clone()),
+                            ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.menu_selection = keys.clone();
+                        this.menu_selection = Some(selection.clone());
                         cx.notify();
                     })),
             )

@@ -49,6 +49,10 @@ impl Backend {
     }
 
     pub fn tunnel_state(&self, id: &str, value: Option<TunnelState>) {
+        let failure = match &value {
+            Some(TunnelState::Failed(error)) => Some(error.clone()),
+            _ => None,
+        };
         let mut remember = false;
         self.mutate(|state| {
             // Failed attempts retain their existing intent, so a temporary
@@ -84,6 +88,12 @@ impl Backend {
         });
         if remember {
             self.save_tunnel_preferences();
+        }
+        if let Some(error) = failure {
+            crate::app::events::emit(crate::app::events::Event::TunnelFailed {
+                id: id.into(),
+                error,
+            });
         }
     }
 

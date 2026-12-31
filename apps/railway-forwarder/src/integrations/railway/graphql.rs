@@ -21,6 +21,7 @@ operation!(ServiceProject);
 operation!(EnvironmentProject);
 operation!(SshPublicKeys);
 operation!(CreateSshPublicKey);
+operation!(DeleteSshPublicKey);
 
 fn build<Q: GraphQLQuery>(variables: &str) -> Result<Value, String>
 where
@@ -89,6 +90,7 @@ pub(crate) fn process(operation: &str, body: &str, response: bool) -> Result<Val
         "EnvironmentProject" => handle!(EnvironmentProject),
         "SshPublicKeys" => handle!(SshPublicKeys, ssh_public_keys::Variables),
         "CreateSshPublicKey" => handle!(CreateSshPublicKey),
+        "DeleteSshPublicKey" => handle!(DeleteSshPublicKey),
         _ => Err("Unknown Railway operation.".into()),
     }
 }

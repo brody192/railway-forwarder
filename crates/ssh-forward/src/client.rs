@@ -9,7 +9,7 @@ use russh::{
     keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKey},
 };
 use std::{
-    net::{Shutdown, TcpStream as StdTcpStream},
+    net::{Shutdown, SocketAddr, TcpStream as StdTcpStream},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -46,7 +46,8 @@ impl Client {
         self.connect_to(username, &self.config.host, self.config.port)
             .await
     }
-    /// Binds a local socket and authenticates SSH before returning a live tunnel.
+    /// Binds locally, authenticates SSH and checks the remote TCP destination on
+    /// the same SSH session before returning a tunnel.
     /// Local port zero asks the OS to choose an available port.
     pub async fn forward(
         &self,
@@ -58,6 +59,10 @@ impl Client {
             .await
             .with_context(|| format!("Could not bind local address {local}."))?;
         let connection = self.connect(username).await?;
+        if let Err(error) = probe_remote(&connection.handle, &remote).await {
+            connection.close().await;
+            return Err(error);
+        }
         Tunnel::start(listener, connection, remote)
     }
     async fn connect_to(&self, target: &str, host: &str, port: u16) -> Result<Connection> {
@@ -117,29 +122,45 @@ impl Client {
     /// Authenticates and opens a direct TCP channel without sending application data.
     pub async fn probe(&self, target: &str, remote: &RemotePort) -> Result<()> {
         let connection = self.connect(target).await?;
-        let result = timeout(
-            CHANNEL_TIMEOUT,
-            connection.handle.channel_open_direct_tcpip(
-                remote.host.clone(),
-                u32::from(remote.port),
-                "127.0.0.1",
-                0,
-            ),
-        )
-        .await
-        .context("The forwarded connection timed out.")?;
-        match result {
-            Ok(channel) => {
-                channel.close().await?;
-                connection.close().await;
-                Ok(())
-            }
-            Err(error) => {
-                connection.close().await;
-                Err(error.into())
-            }
-        }
+        let result = probe_remote(&connection.handle, remote).await;
+        connection.close().await;
+        result
     }
+}
+
+pub(crate) async fn open_remote(
+    session: &client::Handle<SessionHandler>,
+    remote: &RemotePort,
+    origin: SocketAddr,
+) -> Result<russh::Channel<client::Msg>> {
+    timeout(
+        CHANNEL_TIMEOUT,
+        session.channel_open_direct_tcpip(
+            remote.host.clone(),
+            u32::from(remote.port),
+            origin.ip().to_string(),
+            u32::from(origin.port()),
+        ),
+    )
+    .await
+    .context("Timed out opening the forwarded TCP connection.")?
+    .with_context(|| {
+        format!(
+            "Could not reach remote TCP port {} on {} through SSH.",
+            remote.port, remote.host
+        )
+    })
+}
+
+pub(crate) async fn probe_remote(
+    session: &client::Handle<SessionHandler>,
+    remote: &RemotePort,
+) -> Result<()> {
+    let channel = open_remote(session, remote, ([127, 0, 0, 1], 0).into()).await?;
+    channel
+        .close()
+        .await
+        .context("The SSH forwarding channel closed unexpectedly.")
 }
 
 pub(crate) struct SessionHandler {

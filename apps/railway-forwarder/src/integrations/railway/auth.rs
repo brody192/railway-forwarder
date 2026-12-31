@@ -10,7 +10,8 @@ use url::Url;
 
 pub const ISSUER: &str = "https://backboard.railway.com";
 pub const CALLBACK: &str = "com.brody.railway-forwarder://oauth/callback";
-const SCOPES: &str = "openid email profile offline_access project:viewer ssh_keys";
+// OAuth-created SSH keys require MEMBER access to their target project.
+const SCOPES: &str = "openid email profile offline_access project:member ssh_keys";
 // Keep the existing session file's Foundation reference-date representation.
 const REFERENCE_EPOCH: f64 = 978_307_200.;
 fn now() -> f64 {

@@ -82,6 +82,7 @@ impl Backend {
                 self.mutate(|state| state.data.preferences.menu = MenuPreferences::default());
                 self.save()?;
             }
+            "removePort" => self.remove_port(id)?,
             "menuMove" => {
                 let snapshot = self.snapshot();
                 let target = command.target_id.as_deref().unwrap_or("");
@@ -288,11 +289,8 @@ impl Backend {
                             local_port: port.port,
                             remote: port,
                         };
-                        if command.enabled != Some(true) {
-                            self.stop(&item.id());
-                        }
-                        self.mutate(|state| {
-                            if command.enabled == Some(true) {
+                        if command.enabled == Some(true) {
+                            self.mutate(|state| {
                                 if !state
                                     .data
                                     .preferences
@@ -302,21 +300,46 @@ impl Backend {
                                 {
                                     state.data.preferences.allowed.push(item);
                                 }
-                            } else {
-                                state
-                                    .data
-                                    .preferences
-                                    .allowed
-                                    .retain(|port| port.id() != item.id());
-                            }
-                        });
-                        self.save()?;
+                            });
+                            self.save()?;
+                        } else {
+                            self.remove_port(&item.id())?;
+                        }
                     }
                     _ => bail!("Unknown settings action."),
                 }
             }
         }
         Ok(())
+    }
+
+    /// Removes a saved selection without requiring its Railway resources to exist.
+    fn remove_port(&self, id: &str) -> Result<()> {
+        let section = {
+            let state = self.state.lock().unwrap();
+            let port = state
+                .data
+                .preferences
+                .allowed
+                .iter()
+                .find(|port| port.id() == id)
+                .context("This port is no longer in the menu.")?;
+            format!("{}/{}", port.workspace_id, port.project_id)
+        };
+        self.stop(id);
+        self.mutate(|state| {
+            let preferences = &mut state.data.preferences;
+            preferences.allowed.retain(|port| port.id() != id);
+            preferences.menu.port_order.retain(|port| port != id);
+            if !preferences
+                .allowed
+                .iter()
+                .any(|port| format!("{}/{}", port.workspace_id, port.project_id) == section)
+            {
+                preferences.menu.section_order.retain(|id| id != &section);
+            }
+        });
+        self.save()
     }
 }
 fn port_number(value: &str) -> Result<u16> {

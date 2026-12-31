@@ -115,6 +115,7 @@ fn identity_and_host_key_pins_are_preserved() {
 struct Fixture {
     key: PublicKey,
     destination: SocketAddr,
+    forwarding: Arc<AtomicBool>,
     sessions: Arc<Mutex<Vec<server::Handle>>>,
     channels: HashMap<russh::ChannelId, russh::Channel<server::Msg>>,
 }
@@ -140,7 +141,10 @@ impl server::Handler for Fixture {
         _: u32,
         _: &mut server::Session,
     ) -> Result<bool> {
-        if host != "127.0.0.1" || port != u32::from(self.destination.port()) {
+        if !self.forwarding.load(Ordering::SeqCst)
+            || host != "127.0.0.1"
+            || port != u32::from(self.destination.port())
+        {
             return Ok(false);
         }
         let mut socket = TcpStream::connect(self.destination).await?;
@@ -274,6 +278,8 @@ async fn native_transport_forwards_discovers_and_cleans_up_without_processes() {
     let rotate_server = rotate.clone();
     let sessions = Arc::new(Mutex::new(Vec::new()));
     let server_sessions = sessions.clone();
+    let forwarding = Arc::new(AtomicBool::new(true));
+    let server_forwarding = forwarding.clone();
     let _server = Job(tokio::spawn(async move {
         let mut connections = JoinSet::new();
         loop {
@@ -290,6 +296,7 @@ async fn native_transport_forwards_discovers_and_cleans_up_without_processes() {
             let handler = Fixture {
                 key: key.clone(),
                 destination,
+                forwarding: server_forwarding.clone(),
                 sessions: server_sessions.clone(),
                 channels: HashMap::new(),
             };
@@ -359,6 +366,80 @@ async fn native_transport_forwards_discovers_and_cleans_up_without_processes() {
     })
     .await
     .unwrap();
+
+    // An authenticated SSH session is insufficient when the remote TCP port
+    // cannot be opened. Failed startup must release its local listener.
+    forwarding.store(false, Ordering::SeqCst);
+    let error = ssh
+        .forward(USER, address, remote.clone())
+        .await
+        .err()
+        .unwrap();
+    assert!(format!("{error:#}").contains("remote TCP port"));
+    drop(TcpListener::bind(address).await.unwrap());
+
+    // Once connected, surface a per-client channel rejection even though the
+    // fixture deliberately keeps the outer SSH transport authenticated.
+    forwarding.store(true, Ordering::SeqCst);
+    let mut tunnel = ssh.forward(USER, address, remote.clone()).await.unwrap();
+    forwarding.store(false, Ordering::SeqCst);
+    let client = TcpStream::connect(address).await.unwrap();
+    let error = timeout(Duration::from_secs(2), tunnel.wait())
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("remote TCP port"));
+    drop(client);
+    drop(TcpListener::bind(address).await.unwrap());
+
+    // A client resetting its own socket must not turn off a healthy tunnel.
+    forwarding.store(true, Ordering::SeqCst);
+    let mut tunnel = ssh.forward(USER, address, remote.clone()).await.unwrap();
+    let mut reset = TcpStream::connect(address).await.unwrap();
+    reset.write_all(b"canceled request").await.unwrap();
+    {
+        use std::os::fd::AsRawFd;
+        let linger = libc::linger {
+            l_onoff: 1,
+            l_linger: 0,
+        };
+        assert_eq!(
+            unsafe {
+                libc::setsockopt(
+                    reset.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_LINGER,
+                    &linger as *const _ as *const libc::c_void,
+                    std::mem::size_of_val(&linger) as libc::socklen_t,
+                )
+            },
+            0
+        );
+    }
+    drop(reset);
+    round_trip(address, b"still healthy".to_vec())
+        .await
+        .unwrap();
+    assert!(
+        timeout(Duration::from_millis(100), tunnel.wait())
+            .await
+            .is_err()
+    );
+
+    // Idle tunnels must also notice a dead forwarding path, without a client
+    // request or an SSH disconnect to prompt the check.
+    forwarding.store(false, Ordering::SeqCst);
+    let error = timeout(
+        crate::tunnel::REMOTE_CHECK_INTERVAL + Duration::from_secs(2),
+        tunnel.wait(),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("remote TCP port"));
+    drop(TcpListener::bind(address).await.unwrap());
+    forwarding.store(true, Ordering::SeqCst);
+
     rotate.store(true, Ordering::SeqCst);
     let error = ssh.probe(USER, &remote).await.unwrap_err();
     assert!(format!("{error:#}").contains("host key"));

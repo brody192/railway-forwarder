@@ -113,6 +113,9 @@ pub(crate) fn run() {
                             });
                         }
                     }
+                    events::Event::TunnelFailed { id, error } => {
+                        macos::alerts::connection_failed(id, error);
+                    }
                     events::Event::Authenticate { url, reply } => macos::authenticate(url, reply),
                     events::Event::AuthFinished(id) => macos::finish_auth(id),
                     events::Event::ShowMenu => macos::show_menu(),

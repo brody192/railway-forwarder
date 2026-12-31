@@ -245,9 +245,9 @@ impl Render for SettingsView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    if !this.menu_selection.is_empty() {
+                    if this.menu_selection.is_some() {
                         window.blur(cx);
-                        this.menu_selection.clear();
+                        this.menu_selection = None;
                         cx.notify();
                     }
                 }),

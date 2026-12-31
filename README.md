@@ -40,7 +40,7 @@ Typing a search reveals matching paths already in the catalog. Background result
 
 Once you interact with a filtered dropdown, the visible result layout stays in place while other projects load. Opening a branch can still load that branch's children. Edit the search or use Refresh to show newly discovered matches. Loading indicators stay inside the search field and disclosure rows so they do not shift click targets.
 
-The Menu tab previews the same layout used by the native menu. Drag project headings to reorder sections and drag ports to reorder them within a project. Select a project heading or port to edit its workspace, project, environment or service display names below the preview. Port labels are generated from the service name and port numbers. The app header, Disconnect, Settings and Quit remain fixed. Overrides and ordering are saved locally; resetting the menu preserves port selections and local port numbers. **Open menu** shows the actual native menu.
+The Menu tab previews the same layout used by the native menu. Drag project headings to reorder sections and drag ports to reorder them within a project. Select a project heading or port to edit its workspace, project, environment or service display names below the preview. Select a port and click **Remove from menu** to remove its saved selection, stop its tunnel and clear its startup restore entry. Saved ports remain editable using their cached names and mappings even when the Railway service has been deleted or cannot be loaded. Port labels are generated from the service name and port numbers. The app header, Disconnect, Settings and Quit remain fixed. Overrides and ordering are saved locally; resetting the menu preserves port selections and local port numbers. **Open menu** shows the actual native menu.
 
 ## Connect
 
@@ -54,15 +54,17 @@ The Menu tab previews the same layout used by the native menu. Drag project head
 
 Nothing is forwarded until its switch is enabled or startup restoration reconnects a remembered tunnel. Unchecking a port, signing out, or quitting stops its tunnel. Closing settings keeps tunnels running. Startup restoration is opt-in; failed connections can be retried manually or on the next launch with restoration enabled.
 
+Connection failures turn the switch off and show a native macOS alert with the service, port mapping and error details. Menu labels stay unchanged.
+
 Selected ports, local port mappings, display-name overrides and menu ordering are saved together in `~/Library/Application Support/Railway Forwarder/settings.json`. Signing out preserves these preferences. Saved ports reappear after signing in, with forwarding switched off.
 
 ## OAuth
 
 Forwarder uses automatic dynamic client registration and Authorization Code with PKCE through `ASWebAuthenticationSession`. No client secret or manually created OAuth app is required. Like Railway CLI, it saves its session in local files protected by filesystem permissions. Access and rotating refresh tokens are in `~/.railway/forwarder/tokens.json`, and OAuth registration credentials are in `~/.railway/forwarder/client.json`. The directory is mode `0700`, files are created with mode `0600`, and writes replace the entire file atomically. Refreshes within the app share one in-flight request. Forwarder does not read or modify Railway CLI's own `~/.railway/config.json` or use macOS Keychain.
 
-Requested scopes are `openid email profile offline_access project:viewer ssh_keys`. Project metadata access is read only. The separate `ssh_keys` permission lets the app register its SSH credential. SSH access follows the Railway account's permissions; the menu allowlist is a local display and forwarding preference, not a server-side restriction on that key.
+Requested scopes are `openid email profile offline_access project:member ssh_keys`. Railway requires `project:member` for SSH access through an OAuth-created key. The separate `ssh_keys` permission lets the app register its SSH credential. SSH access is bounded by both the Railway account's permissions and the OAuth grant's selected projects; the menu allowlist is a local display and forwarding preference.
 
-Under Railway's current consent logic, a dynamically registered app requesting `project:viewer` does not trigger the unverified write-access warning. The normal consent screen still appears.
+After upgrading from a build that requested `project:viewer`, use **Account → Project access → Manage** and approve the new permissions. Refreshing an old token does not upgrade its grant. After successful consent, Forwarder re-registers its own public key under the current OAuth grant, retaining the local private key and host-key pins. If registration fails, sign in again to retry. Railway may show an unverified-app warning because `project:member` permits project changes, even though Forwarder uses it for SSH access.
 
 If dynamic registration is unavailable, **Account → Advanced** accepts an optional native OAuth client ID. Its registered redirect URI must be exactly `com.brody.railway-forwarder://oauth/callback`. Leave this blank for automatic registration.
 
@@ -72,7 +74,7 @@ Rust generates an Ed25519 key in `~/Library/Application Support/Railway Forwarde
 
 Discovery reads `/proc/net/tcp` and `/proc/net/tcp6` over SFTP using `russh-sftp` and extracts only TCP listeners. It does not execute a command, invoke a shell, probe a port range or install tools in the container. If SFTP or the kernel socket tables are unavailable, add a loopback port manually. UDP and Unix sockets are not forwarded.
 
-Forwarding uses the current service instance ID as the SSH username, so a public domain is unnecessary. Local listeners bind only to `127.0.0.1`. The app binds the local listener and authenticates the SSH connection before marking a tunnel connected. Each local TCP connection uses its own SSH `direct-tcpip` channel. Disconnecting cancels all forwarding tasks and closes their sockets. Connected status confirms the listener and SSH session; it does not establish remote application health. If two services use the same port, assign distinct local ports.
+Forwarding uses the current service instance ID as the SSH username, so a public domain is unnecessary. Local listeners bind only to `127.0.0.1`. The switch turns on only after binding locally, authenticating SSH and successfully opening the remote TCP port through that same session. The switch stays off with a spinner while connecting; clicking it again cancels the attempt. Each local TCP connection uses its own SSH `direct-tcpip` channel. Remote channel failures stop forwarding, turn the switch off and show the native error alert. Idle tunnels check the remote TCP port every 10 seconds, with a 15-second channel-opening timeout, so an idle failure can take up to about 25 seconds to detect. These checks send no application data. A client canceling its request does not stop a tunnel whose remote port remains reachable. Disconnecting cancels all forwarding tasks and closes their sockets. Connected status confirms TCP forwarding reachability; it does not establish application health or validate database credentials. If two services use the same port, assign distinct local ports.
 
 ## Checks and preview
 

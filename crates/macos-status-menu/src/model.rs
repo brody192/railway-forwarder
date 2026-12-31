@@ -110,6 +110,7 @@ pub struct SwitchRow {
     pub subtitle: String,
     pub on: bool,
     /// Shows an indeterminate spinner beside the switch without changing the row title.
+    /// Clicking a busy switch requests off, allowing the owner to cancel its work.
     pub busy: bool,
     pub enabled: bool,
     pub copy_value: Option<String>,

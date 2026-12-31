@@ -9,6 +9,7 @@ use uuid::Uuid;
 pub enum Event {
     OpenSettings,
     Changed,
+    TunnelFailed { id: String, error: String },
     Authenticate {
         url: String,
         reply: oneshot::Sender<Result<String>>,

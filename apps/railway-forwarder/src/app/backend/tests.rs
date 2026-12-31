@@ -9,6 +9,100 @@ impl Drop for Scratch {
 }
 
 #[test]
+fn cached_ports_can_be_removed_without_a_live_catalog_and_stay_removed_after_restart() {
+    let scratch = Scratch(std::env::temp_dir().join(format!("rf-remove-port-{}", Uuid::new_v4())));
+    let files = Files {
+        app: scratch.0.join("settings"),
+        credentials: scratch.0.join("credentials"),
+    };
+    let mut data = Snapshot::default();
+    seed_demo(&mut data);
+    let first = data.preferences.allowed[0].clone();
+    let mut sibling = first.clone();
+    sibling.remote.port = 5433;
+    sibling.local_port = 15433;
+    let other = data.preferences.allowed.last().unwrap().clone();
+    let section = format!("{}/{}", first.workspace_id, first.project_id);
+    data.preferences.allowed = vec![first.clone(), sibling.clone(), other.clone()];
+    data.preferences.active_tunnels = vec![first.id(), sibling.id()];
+    data.preferences.menu.port_order = vec![first.id(), sibling.id(), other.id()];
+    data.preferences.menu.section_order = vec![section.clone(), "w2/p2".into()];
+    data.preferences
+        .menu
+        .names
+        .insert("service/s1".into(), "Saved database".into());
+    persistence::write(&files.settings(), &data.preferences).unwrap();
+    persistence::write(
+        &files.credentials.join("tokens.json"),
+        &json!({"accessToken":"test", "refreshToken":"refresh", "expiresAt":900000000.}),
+    )
+    .unwrap();
+
+    // No catalog or network is needed to render and remove a saved service.
+    let backend = Backend::with_files(false, files.clone()).unwrap();
+    assert!(backend.snapshot().workspaces.is_empty());
+    let cached = backend.snapshot();
+    assert_eq!(
+        cached.menu.sections[0].ports[0].title,
+        "Saved database · 5432"
+    );
+    for port in [&first, &sibling] {
+        assert!(backend.tunnels.begin(port).unwrap().is_some());
+        backend.tunnel_state(&port.id(), Some(TunnelState::Connected));
+    }
+
+    backend.dispatch(json!({"action":"removePort", "id":first.id()}));
+    let removed = backend.snapshot();
+    assert!(removed.error.is_none());
+    assert_eq!(removed.preferences.allowed.len(), 2);
+    assert_eq!(removed.preferences.active_tunnels, vec![sibling.id()]);
+    assert!(
+        !backend
+            .state
+            .lock()
+            .unwrap()
+            .tunnels
+            .contains_key(&first.id())
+    );
+    assert!(
+        backend
+            .state
+            .lock()
+            .unwrap()
+            .tunnels
+            .contains_key(&sibling.id())
+    );
+    assert_eq!(removed.menu.sections[0].ports.len(), 1);
+    assert_eq!(removed.menu.sections[0].ports[0].id, sibling.id());
+    assert!(!removed.preferences.menu.port_order.contains(&first.id()));
+    assert!(removed.preferences.menu.section_order.contains(&section));
+    assert!(backend.tunnels.begin(&first).unwrap().is_some());
+    backend.tunnels.stop(&first.id());
+
+    backend.dispatch(json!({"action":"removePort", "id":sibling.id()}));
+    let removed = backend.snapshot();
+    assert!(removed.error.is_none());
+    assert_eq!(removed.menu.sections.len(), 1);
+    assert_eq!(removed.menu.sections[0].ports[0].id, other.id());
+    assert!(!removed.preferences.menu.section_order.contains(&section));
+    assert!(removed.preferences.active_tunnels.is_empty());
+    assert_eq!(
+        removed.preferences.menu.names["service/s1"],
+        "Saved database"
+    );
+    let saved: Preferences = persistence::read(&files.settings()).unwrap().unwrap();
+    assert_eq!(saved.allowed.len(), 1);
+    assert_eq!(saved.allowed[0].id(), other.id());
+    assert_eq!(saved.menu.port_order, vec![other.id()]);
+    drop(backend);
+
+    let restarted = Backend::with_files(false, files).unwrap();
+    assert!(restarted.snapshot().workspaces.is_empty());
+    assert_eq!(restarted.snapshot().menu.sections.len(), 1);
+    assert_eq!(restarted.snapshot().preferences.allowed[0].id(), other.id());
+}
+
+#[test]
 fn sign_out_preserves_saved_ports_and_menu_preferences_across_restarts() {
     let scratch = Scratch(std::env::temp_dir().join(format!("rf-sign-out-{}", Uuid::new_v4())));
     let files = Files {

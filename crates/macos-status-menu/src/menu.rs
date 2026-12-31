@@ -43,6 +43,14 @@ impl StatusMenu {
     pub fn show(&self) {
         self.controller.request_menu();
     }
+    /// Dismisses menu tracking and cancels any pending request to open it.
+    pub fn dismiss(&self) {
+        unsafe {
+            NSObject::cancelPreviousPerformRequestsWithTarget(&*self.controller);
+        }
+        self.controller.ivars().opening.set(false);
+        self.controller.ivars().menu.cancelTracking();
+    }
     /// Presents the same menu anchored in another native view, useful for previews.
     pub fn show_in_view(&self, view: &NSView, point: NSPoint) {
         self.controller

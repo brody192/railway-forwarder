@@ -42,10 +42,6 @@ fn menu_model(snapshot: &Snapshot) -> (StatusItem, Menu) {
             }
             menu = menu.item(Section::new(&section.project_name).detail(&section.workspace_name));
             for port in &section.ports {
-                let title = match port.state.as_deref() {
-                    Some("failed") => format!("{} (Failed)", port.title),
-                    _ => port.title.clone(),
-                };
                 let detail = port.error.clone().unwrap_or_else(|| {
                     format!(
                         "127.0.0.1:{} → {}:{}",
@@ -58,7 +54,7 @@ fn menu_model(snapshot: &Snapshot) -> (StatusItem, Menu) {
                     format!("{}\n{detail}", port.context)
                 };
                 menu = menu.item(
-                    SwitchRow::new(&port.id, title)
+                    SwitchRow::new(&port.id, &port.title)
                         .subtitle(&port.context)
                         .on(port.is_on)
                         .busy(port.state.as_deref() == Some("connecting"))
@@ -110,6 +106,13 @@ pub fn show_menu() {
     MENU.with(|slot| {
         if let Some(menu) = slot.borrow().as_ref() {
             menu.show();
+        }
+    });
+}
+pub(super) fn dismiss() {
+    MENU.with(|slot| {
+        if let Some(menu) = slot.borrow().as_ref() {
+            menu.dismiss();
         }
     });
 }
@@ -183,7 +186,7 @@ mod tests {
             .title
             .clone();
         for (state, busy, on) in [
-            (crate::domain::TunnelState::Connecting, true, true),
+            (crate::domain::TunnelState::Connecting, true, false),
             (crate::domain::TunnelState::Connected, false, true),
             (
                 crate::domain::TunnelState::Failed("Connection failed".into()),
@@ -212,14 +215,7 @@ mod tests {
             assert_eq!(row.busy, busy);
             assert_eq!(row.on, on);
             assert!(row.enabled);
-            assert_eq!(
-                row.title,
-                if on {
-                    title.clone()
-                } else {
-                    format!("{title} (Failed)")
-                }
-            );
+            assert_eq!(row.title, title);
         }
         let disconnect_enabled = |snapshot: &Snapshot| {
             menu_model(snapshot).1.items.iter().any(|item| {

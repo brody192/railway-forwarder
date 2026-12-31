@@ -70,9 +70,14 @@ pub(crate) fn row_view(
         view.addSubview(&spinner);
     }
     let id = row.id.clone();
+    let busy = row.busy;
     let switch = GlassSwitch::new(row.on, mtm, move |on| {
-        events(MenuEvent::Toggle { id: id.clone(), on })
+        events(MenuEvent::Toggle {
+            id: id.clone(),
+            on: on && !busy,
+        })
     });
+    switch.defer_value_updates();
     switch.setFrame(rect(width - 70., 12., 54., 24.));
     switch.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
     switch.setEnabled(row.enabled);

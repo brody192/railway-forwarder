@@ -1,11 +1,12 @@
 use crate::{
     RemotePort,
-    client::{CHANNEL_TIMEOUT, Connection},
+    client::{Connection, open_remote, probe_remote},
 };
 use anyhow::{Context, Result, bail};
-use std::future::Future;
-use tokio::{io::copy_bidirectional, net::TcpListener, sync::watch, task::JoinSet, time::timeout};
+use std::{future::Future, time::Duration};
+use tokio::{io::copy_bidirectional, net::TcpListener, sync::watch, task::JoinSet, time::sleep};
 const MAX_CONNECTIONS: usize = 256;
+pub(crate) const REMOTE_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 /// Owns a listener and its SSH session. Dropping it cancels forwarding.
 /// Use `close().await` to wait until sockets and client tasks have been released.
 pub struct Tunnel {
@@ -41,7 +42,8 @@ impl Tunnel {
     pub fn stop(&self) {
         self.stop.send_replace(true);
     }
-    /// Waits for shutdown or a transport error. Canceling this future keeps ownership intact.
+    /// Waits for shutdown, a remote TCP failure or a transport error.
+    /// Canceling this future keeps ownership intact.
     pub async fn wait(&mut self) -> Result<()> {
         let Some(task) = self.task.as_mut() else {
             return Ok(());
@@ -78,6 +80,8 @@ async fn cancellable<F: Future>(cancel: &mut watch::Receiver<bool>, work: F) -> 
 async fn forward(listener: TcpListener, connection: Connection, remote: RemotePort) -> Result<()> {
     let mut closed = connection.closed.clone();
     let mut clients = JoinSet::new();
+    let health = monitor(&connection, &remote);
+    tokio::pin!(health);
     loop {
         if let Some(error) = closed.borrow().as_ref() {
             bail!("{error}");
@@ -87,20 +91,38 @@ async fn forward(listener: TcpListener, connection: Connection, remote: RemotePo
             result = closed.changed() => {
                 if result.is_err() {bail!("The SSH connection ended. Toggle it on to reconnect.");}
             }
-            _ = clients.join_next(), if !clients.is_empty() => {}
+            result = &mut health => return result,
+            completed = clients.join_next(), if !clients.is_empty() => {
+                if let Some(result) = completed {
+                    result.context("A forwarded connection task failed.")??;
+                }
+            }
             accepted = listener.accept(), if clients.len() < MAX_CONNECTIONS => {
                 let (mut socket, origin) = accepted.context("Could not accept a local connection.")?;
                 let session = connection.handle.clone();
                 let remote = remote.clone();
                 clients.spawn(async move {
-                    let channel = timeout(CHANNEL_TIMEOUT, session.channel_open_direct_tcpip(
-                        remote.host, u32::from(remote.port), origin.ip().to_string(), u32::from(origin.port())
-                    )).await.context("The forwarded connection timed out.")??;
+                    let channel = open_remote(&session, &remote, origin).await?;
                     let mut stream = channel.into_stream();
-                    copy_bidirectional(&mut socket, &mut stream).await?;
+                    if let Err(error) = copy_bidirectional(&mut socket, &mut stream).await {
+                        // A local client may cancel a request or reset its socket.
+                        // Fail the tunnel only if its remote TCP path is also broken.
+                        probe_remote(&session, &remote).await.with_context(|| {
+                            format!("Forwarding stopped working after a transfer failed ({error}).")
+                        })?;
+                    }
                     Ok::<_, anyhow::Error>(())
                 });
             }
         }
+    }
+}
+
+async fn monitor(connection: &Connection, remote: &RemotePort) -> Result<()> {
+    loop {
+        sleep(REMOTE_CHECK_INTERVAL).await;
+        probe_remote(&connection.handle, remote)
+            .await
+            .context("The tunnel can no longer reach its remote TCP port.")?;
     }
 }

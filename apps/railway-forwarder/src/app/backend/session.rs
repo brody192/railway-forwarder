@@ -66,7 +66,11 @@ impl Backend {
         crate::app::events::changed();
         let backend = self.clone();
         *self.auth.lock().unwrap() = Some(self.runtime.spawn(async move {
-            let result = backend.api.oauth.sign_in(&client).await;
+            let result = async {
+                backend.api.oauth.sign_in(&client).await?;
+                backend.ssh.reauthorize(&backend.api, generation).await
+            }
+            .await;
             let success = result.is_ok();
             backend.mutate(|state| {
                 if state.generation == generation {

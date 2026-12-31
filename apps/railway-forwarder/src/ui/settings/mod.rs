@@ -17,6 +17,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
+use menu::MenuSelection;
 use names::NameField;
 use results::SearchResults;
 use serde_json::Value;
@@ -60,7 +61,7 @@ pub struct SettingsView {
     _window_chrome: Option<crate::platform::macos::settings::WindowChrome>,
     _login_item_watch: Option<Task<()>>,
     profile_image: Option<(Arc<AccountPhoto>, Arc<Image>)>,
-    pub(crate) menu_selection: Vec<String>,
+    menu_selection: Option<MenuSelection>,
     name_fields: HashMap<String, NameField>,
 }
 
@@ -115,7 +116,7 @@ impl SettingsView {
             _window_chrome: window_chrome,
             _login_item_watch: login_item_watch,
             profile_image,
-            menu_selection: Vec::new(),
+            menu_selection: None,
             name_fields: HashMap::new(),
         }
     }
@@ -140,6 +141,13 @@ impl SettingsView {
             self.name_fields.clear();
         }
         self.snapshot = snapshot;
+        if self
+            .menu_selection
+            .as_ref()
+            .is_some_and(|selection| selection.name_keys(&self.snapshot.menu).is_none())
+        {
+            self.menu_selection = None;
+        }
         self.sync_profile_image();
         let latest = self.filtered_catalog();
         self.search_results
@@ -151,7 +159,7 @@ impl SettingsView {
     pub(crate) fn send(&mut self, command: Value, cx: &mut Context<Self>) {
         if matches!(
             command["action"].as_str(),
-            Some("refresh" | "allowPort" | "displayName" | "menuReset")
+            Some("refresh" | "allowPort" | "removePort" | "displayName" | "menuReset")
         ) {
             self.search_results.clear();
         }

@@ -159,20 +159,33 @@ impl Railway {
         }
         Ok(None)
     }
-    pub async fn register_key(&self, key: &str) -> Result<()> {
+    pub async fn register_key(&self, key: &str, reauthorize: bool) -> Result<()> {
         let response = self.query("SshPublicKeys", json!({})).await?;
         let material = |key: &str| key.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
-        if response["sshPublicKeys"]["edges"]
+        let existing = response["sshPublicKeys"]["edges"]
             .as_array()
             .context("Railway returned no SSH keys.")?
             .iter()
-            .any(|edge| {
+            .find(|edge| {
                 edge["node"]["publicKey"]
                     .as_str()
                     .is_some_and(|saved| material(saved) == material(key))
-            })
-        {
-            return Ok(());
+            });
+        if let Some(existing) = existing {
+            if !reauthorize {
+                return Ok(());
+            }
+            // Existing keys retain their original OAuth grant. Re-register only
+            // this app's exact public key after consent to bind the current grant.
+            let id = existing["node"]["id"]
+                .as_str()
+                .context("Railway returned no SSH key ID.")?;
+            let deleted = self.query("DeleteSshPublicKey", json!({"id":id})).await?;
+            if deleted["sshPublicKeyDelete"] != true {
+                anyhow::bail!(
+                    "Could not update the SSH key's Railway authorization. Please sign in again."
+                );
+            }
         }
         self.query(
             "CreateSshPublicKey",

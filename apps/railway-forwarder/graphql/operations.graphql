@@ -24,9 +24,13 @@ query EnvironmentProject($id: String!) {
 }
 
 query SshPublicKeys {
-  sshPublicKeys(first: 100) { edges { node { publicKey } } }
+  sshPublicKeys(first: 100) { edges { node { id publicKey } } }
 }
 
 mutation CreateSshPublicKey($input: SshPublicKeyCreateInput!) {
   sshPublicKeyCreate(input: $input) { id }
+}
+
+mutation DeleteSshPublicKey($id: String!) {
+  sshPublicKeyDelete(id: $id)
 }

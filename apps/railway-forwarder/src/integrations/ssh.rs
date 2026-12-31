@@ -33,9 +33,16 @@ impl Ssh {
     pub async fn prepare(&self, api: &Railway, generation: u64) -> Result<()> {
         let mut ready = self.ready.lock().await;
         if *ready != Some(generation) {
-            api.register_key(&self.client.public_key()?).await?;
+            api.register_key(&self.client.public_key()?, false).await?;
             *ready = Some(generation);
         }
+        Ok(())
+    }
+    pub async fn reauthorize(&self, api: &Railway, generation: u64) -> Result<()> {
+        let mut ready = self.ready.lock().await;
+        *ready = None;
+        api.register_key(&self.client.public_key()?, true).await?;
+        *ready = Some(generation);
         Ok(())
     }
     fn target(target: &str) -> Result<()> {

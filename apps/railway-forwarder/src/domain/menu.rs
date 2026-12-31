@@ -105,10 +105,7 @@ pub fn menu_layout(
                 format!("project/{}", port.project_id),
                 format!("environment/{}", port.environment_id),
             ],
-            is_on: matches!(
-                state,
-                Some(TunnelState::Connecting | TunnelState::Connected)
-            ),
+            is_on: matches!(state, Some(TunnelState::Connected)),
             state: status,
             error,
             port,
